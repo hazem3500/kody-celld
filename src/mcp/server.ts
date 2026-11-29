@@ -1,7 +1,10 @@
+import type { Principal } from '../auth/authenticate.ts'
 import type { CapabilityContext } from '../capabilities/define.ts'
 import { KODY_CELLD_VERSION, type Env } from '../env.ts'
 import { defaultResponseLimitBytes, executeRun, runRecordMaxIdempotencyKeyLength } from '../execute/engine.ts'
+import { recordAudit } from '../lib/audit.ts'
 import { errorToJson, KodyError } from '../lib/errors.ts'
+import { profileTools, toolProfilesFromEnv, type ProfileTool } from '../oauth/tool-profiles.ts'
 import { search, type SearchInput } from './search.ts'
 import { searchToolSchema } from './tool-schemas.ts'
 
@@ -57,6 +60,23 @@ export const tools = [
 	},
 ]
 
+/** Who is calling /mcp. A non-null `profile` limits the session to that profile's tools. */
+export type McpCaller = {
+	profile: string | null
+	grantId: string | null
+	clientName: string | null
+}
+
+export function mcpCallerOf(principal: Principal): McpCaller {
+	return {
+		profile: principal.profile ?? null,
+		grantId: principal.oauthGrantId ?? null,
+		clientName: principal.clientName,
+	}
+}
+
+const fullCaller: McpCaller = { profile: null, grantId: null, clientName: null }
+
 function rpcError(id: JsonRpcId, code: number, message: string, data?: unknown) {
 	return { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } }
 }
@@ -107,17 +127,87 @@ export async function runExecuteTool(args: Record<string, unknown>, ctx: Capabil
 	return toolResult(result, !result.ok)
 }
 
+function listedProfileTools(tools: Array<ProfileTool>) {
+	return tools.map((tool) => ({
+		name: tool.name,
+		...(tool.title ? { title: tool.title } : {}),
+		description: tool.description,
+		inputSchema: tool.inputSchema,
+		annotations: tool.annotations,
+	}))
+}
+
+/**
+ * A profile tool call runs exactly its bound package export. The caller
+ * context is set by the server (any client-sent `caller` is overwritten), and
+ * every call — run or refused — leaves one audit entry with the tool name and
+ * grant id only, never the arguments.
+ */
+async function callProfileTool(name: string, args: Record<string, unknown>, ctx: CapabilityContext, caller: McpCaller) {
+	const profile = caller.profile!
+	const tool = profileTools(toolProfilesFromEnv(ctx.env), profile).find((candidate) => candidate.name === name)
+	const audit = (outcome: 'ok' | 'error' | 'refused') =>
+		recordAudit(ctx.env, {
+			actor: `user:${ctx.user.id}`,
+			action: 'mcp_profile.call',
+			target: name.slice(0, 64),
+			details: { profile, grantId: caller.grantId, clientName: caller.clientName, outcome },
+		})
+	if (!tool) {
+		await audit('refused')
+		return toolResult(
+			{
+				error: 'tool_not_allowed',
+				message: `"${name}" is not available to this connection. It is limited to the "${profile}" tools.`,
+			},
+			true,
+		)
+	}
+	const { caller: _ignored, ...rest } = args
+	const result = await executeRun(ctx.env, ctx.exports, {
+		kind: 'package',
+		user: ctx.user,
+		entry: { kind: 'package', packageName: tool.packageName, exportName: tool.exportName },
+		params: {
+			...rest,
+			caller: { via: profile, tool: tool.name, grantId: caller.grantId, clientName: caller.clientName },
+		},
+		trigger: `mcp_profile:${profile}`,
+	})
+	await audit(result.ok ? 'ok' : 'error')
+	// Profile clients get the export's result (or error), not run logs or gateway details.
+	const payload = result.ok
+		? { ok: true, result: result.result }
+		: { ok: false, error: result.error ?? { message: 'The tool failed.' } }
+	return toolResult(payload, !result.ok)
+}
+
 async function callTool(name: string, args: Record<string, unknown>, ctx: CapabilityContext) {
 	if (name === 'search') return toolResult(await search(args as SearchInput, ctx))
 	if (name === 'execute') return runExecuteTool(args, ctx)
 	throw new KodyError('unknown_tool', `Unknown tool "${name}".`, { status: 404 })
 }
 
-async function handleRpc(message: JsonRpcRequest, ctx: CapabilityContext): Promise<unknown | null> {
+async function handleRpc(message: JsonRpcRequest, ctx: CapabilityContext, caller: McpCaller): Promise<unknown | null> {
 	const id = message.id ?? null
 	const params = (message.params ?? {}) as Record<string, unknown>
+	const limited = caller.profile !== null
 	switch (message.method) {
 		case 'initialize':
+			if (limited) {
+				return rpcResult(id, {
+					protocolVersion: PROTOCOL_VERSION,
+					capabilities: {
+						tools: { listChanged: false },
+						prompts: { listChanged: false },
+						resources: { listChanged: false },
+					},
+					serverInfo: { name: 'kody-celld', version: KODY_CELLD_VERSION },
+					instructions:
+						toolProfilesFromEnv(ctx.env).profiles.get(caller.profile!)?.description ??
+						'Limited Kody connection: only the listed tools are available.',
+				})
+			}
 			return rpcResult(id, {
 				protocolVersion: PROTOCOL_VERSION,
 				capabilities: {
@@ -136,6 +226,9 @@ async function handleRpc(message: JsonRpcRequest, ctx: CapabilityContext): Promi
 		case 'ping':
 			return rpcResult(id, {})
 		case 'tools/list':
+			if (limited) {
+				return rpcResult(id, { tools: listedProfileTools(profileTools(toolProfilesFromEnv(ctx.env), caller.profile!)) })
+			}
 			return rpcResult(id, { tools })
 		case 'prompts/list':
 			return rpcResult(id, { prompts: [] })
@@ -147,6 +240,7 @@ async function handleRpc(message: JsonRpcRequest, ctx: CapabilityContext): Promi
 			const name = typeof params.name === 'string' ? params.name : ''
 			const args = (params.arguments ?? {}) as Record<string, unknown>
 			try {
+				if (limited) return rpcResult(id, await callProfileTool(name, args, ctx, caller))
 				return rpcResult(id, await callTool(name, args, ctx))
 			} catch (error) {
 				if (error instanceof KodyError && (error.code === 'unknown_tool' || error.code === 'invalid_args')) {
@@ -161,7 +255,12 @@ async function handleRpc(message: JsonRpcRequest, ctx: CapabilityContext): Promi
 }
 
 /** Streamable HTTP transport (stateless JSON responses; no SSE stream). */
-export async function handleMcpRequest(request: Request, ctx: CapabilityContext, _env: Env): Promise<Response> {
+export async function handleMcpRequest(
+	request: Request,
+	ctx: CapabilityContext,
+	_env: Env,
+	caller: McpCaller = fullCaller,
+): Promise<Response> {
 	if (request.method === 'GET') {
 		return Response.json(
 			{
@@ -188,7 +287,7 @@ export async function handleMcpRequest(request: Request, ctx: CapabilityContext,
 			responses.push(rpcError(null, -32600, 'Invalid Request'))
 			continue
 		}
-		const response = await handleRpc(message as JsonRpcRequest, ctx)
+		const response = await handleRpc(message as JsonRpcRequest, ctx, caller)
 		if (response !== null) responses.push(response)
 	}
 	if (responses.length === 0) return new Response(null, { status: 202 })

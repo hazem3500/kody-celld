@@ -35,10 +35,17 @@ export function OauthAuthorize(props: { data: ConsentData }) {
 			}
 			wide
 		>
-			<p css={{ margin: 0 }}>
-				One approval grants the whole assistant: the client will be able to <Code>search</Code> and <Code>execute</Code>{' '}
-				as you — packages, secrets (by name), jobs, storage, everything your API token can do.
-			</p>
+			{d.toolProfile ? (
+				<p css={{ margin: 0 }}>
+					Limited access (<Code>{d.toolProfile}</Code> tools): the client sees only the tools your operator listed for
+					this profile. It cannot <Code>search</Code>, <Code>execute</Code> code, or use the Kody API.
+				</p>
+			) : (
+				<p css={{ margin: 0 }}>
+					One approval grants the whole assistant: the client will be able to <Code>search</Code> and{' '}
+					<Code>execute</Code> as you — packages, secrets (by name), jobs, storage, everything your API token can do.
+				</p>
+			)}
 			<p css={{ margin: 0, color: colors.textMuted }}>
 				After approval your browser returns to <Code>{d.redirectHost}</Code>. You can disconnect this client any time
 				under{' '}

@@ -32,7 +32,9 @@ GET  /oauth/userinfo
 - **Scopes** are `openid profile email`; unknown scopes are dropped, not
   rejected. One grant means the full assistant for that user — the MCP surface
   is `search` + `execute`, there is no per-capability scope menu (same as
-  production Kody).
+  production Kody). The exception is a **tool profile** grant
+  (`kody:profile:<name>`, forced for ChatGPT/OpenAI redirect hosts), which sees
+  only an operator-defined list of tools: [mcp-tool-profiles.md](mcp-tool-profiles.md).
 - **Resource indicator** (RFC 8707): `resource` must be the issuer or
   `<issuer>/mcp`; anything else is `invalid_target`.
 - **Redirect URIs** are matched exactly against the registered list. `https:`

@@ -152,7 +152,8 @@ roadmap is now shipped; the roadmap below is kept as the change log.
   per-operator identities); its actions are recorded in the audit log as actor
   `admin` (`via: 'console'` when driven from the web UI).
 - **OAuth server** has no per-capability scopes (one grant = the whole
-  assistant, like production Kody), no OpenID Connect ID tokens (only
+  assistant, like production Kody, except operator-defined
+  [tool profiles](./mcp-tool-profiles.md)), no OpenID Connect ID tokens (only
   `/oauth/userinfo`), and no third-party identity providers for the sign-in
   page itself — accounts are local (password / invite / magic link). Consent
   is per client, not remembered across clients.

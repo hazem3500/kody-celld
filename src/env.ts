@@ -35,6 +35,8 @@ export type Env = LimitEnv &
 		/** `1` logs every row-changing SQL statement per cell (docs/operations.md). */
 		KODY_DEBUG_CELL_WRITES?: string
 		KODY_PUBLIC_URL: string
+		/** MCP tool profiles for limited OAuth grants (JSON or base64 JSON); unset = none. docs/mcp-tool-profiles.md */
+		KODY_MCP_TOOL_PROFILES?: string
 		/** Package-app origin (`https://apps.example` or `https://*.apps.example`); unset = apps off. docs/package-apps.md */
 		KODY_APP_BASE_URL?: string
 		/** How long a resolved {{secret/provider:ref}} value stays in the gateway's in-memory cache (default 300). */

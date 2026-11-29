@@ -19,6 +19,22 @@ for optional in S3_ENDPOINT $(compgen -v | grep '^KODY_' || true); do
 	if [[ -z "${!optional:-}" ]]; then unset "$optional"; fi
 done
 
+# MCP tool profiles (docs/mcp-tool-profiles.md): read KODY_MCP_TOOL_PROFILES_FILE
+# (a JSON file, e.g. on the data volume) or inline JSON, and pass it on as one
+# base64 line so .dev.vars / the rendered config never have to quote JSON.
+if [[ -n "${KODY_MCP_TOOL_PROFILES_FILE:-}" ]]; then
+	if [[ ! -r "$KODY_MCP_TOOL_PROFILES_FILE" ]]; then
+		echo "[kody-celld] error: KODY_MCP_TOOL_PROFILES_FILE=$KODY_MCP_TOOL_PROFILES_FILE is not readable" >&2
+		exit 1
+	fi
+	KODY_MCP_TOOL_PROFILES="$(base64 -w0 <"$KODY_MCP_TOOL_PROFILES_FILE")"
+	export KODY_MCP_TOOL_PROFILES
+elif [[ "${KODY_MCP_TOOL_PROFILES:-}" == "{"* ]]; then
+	KODY_MCP_TOOL_PROFILES="$(printf '%s' "$KODY_MCP_TOOL_PROFILES" | base64 -w0)"
+	export KODY_MCP_TOOL_PROFILES
+fi
+unset KODY_MCP_TOOL_PROFILES_FILE || true
+
 # Runtime limits / quota defaults (docs/operations.md) are plain KODY_* vars
 # that the Worker reads from its bindings; list the ones that are set.
 tunable_vars() {

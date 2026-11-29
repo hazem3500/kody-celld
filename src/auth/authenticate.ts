@@ -3,6 +3,7 @@ import type { UserCell } from '../cells/user-cell.ts'
 import type { Env } from '../env.ts'
 import { getUserCell } from '../execute/engine.ts'
 import { apiTokenPrefix } from '../lib/api-token-format.ts'
+import { KodyError } from '../lib/errors.ts'
 import { oauthPaths } from '../oauth/protocol.ts'
 
 export type Principal = {
@@ -16,6 +17,10 @@ export type Principal = {
 	apiTokenId?: string
 	/** Present when the caller authenticated with an OAuth access token. */
 	oauthClientId?: string
+	/** OAuth grant id, for audit entries. */
+	oauthGrantId?: string
+	/** Tool profile an OAuth token is limited to (docs/mcp-tool-profiles.md); null = full grant. */
+	profile?: string | null
 }
 
 export function bearer(request: Request) {
@@ -30,14 +35,30 @@ export const oauthAccessTokenPrefix = 'mcpat_'
 /**
  * Bearer to principal. Accepts `kc_`, `kody_at_`, and OAuth `mcpat_` tokens.
  * Unknown or expired tokens resolve to null.
+ *
+ * Tool-profile tokens (limited OAuth grants) are refused with 403 unless the
+ * caller opts in with `allowProfile` — only `/mcp` (which then serves the
+ * profile's tools) and `/oauth/userinfo` do. Every other bearer route, present
+ * or future, stays closed to them by default.
  */
-export async function authenticateBearer(request: Request, env: Env): Promise<Principal | null> {
+export async function authenticateBearer(
+	request: Request,
+	env: Env,
+	options: { allowProfile?: boolean } = {},
+): Promise<Principal | null> {
 	const token = bearer(request)
 	if (!token) return null
 	const registry = env.REGISTRY.getByName('registry')
 	if (token.startsWith(oauthAccessTokenPrefix)) {
 		const resolved = await registry.oauthAccessTokenResolve(token)
 		if (!resolved) return null
+		if (resolved.profile && !options.allowProfile) {
+			throw new KodyError(
+				'profile_token_not_allowed',
+				`This OAuth grant is limited to the "${resolved.profile}" MCP tools and can only be used on /mcp.`,
+				{ status: 403 },
+			)
+		}
 		const userCell = getUserCell(env, resolved.user.id)
 		await userCell.init(resolved.user.id)
 		return {
@@ -46,6 +67,8 @@ export async function authenticateBearer(request: Request, env: Env): Promise<Pr
 			via: 'oauth',
 			clientName: resolved.clientName,
 			oauthClientId: resolved.clientId,
+			oauthGrantId: resolved.grantId,
+			profile: resolved.profile,
 		}
 	}
 	if (token.startsWith(apiTokenPrefix)) {
