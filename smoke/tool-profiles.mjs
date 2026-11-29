@@ -112,6 +112,7 @@ export async function smokeToolProfiles({ mcp }) {
 				exports: { '.': './echo.js', './echo': './echo.js' },
 			}),
 			'README.md': '# Tool-profile smoke\n\nEchoes its params and the server-set caller.',
+			'AGENTS.md': 'Call echo with { text }.',
 			'echo.js':
 				'export default async function echo(params = {}) { return { text: params.text ?? null, caller: params.caller ?? null } }',
 		},
