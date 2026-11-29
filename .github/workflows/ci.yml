@@ -37,6 +37,8 @@ jobs:
       # CI-only values for a throwaway container on the runner's loopback.
       KODY_ADMIN_TOKEN: ci-admin-token-${{ github.run_id }}
       KODY_MASTER_KEY: ci-master-key-${{ github.run_id }}-${{ github.run_attempt }}
+      # Tool-profile smoke (smoke/tool-profiles.mjs): one bound tool for ChatGPT clients.
+      KODY_MCP_TOOL_PROFILES: '{"profiles":{"chatgpt":{"description":"Smoke ChatGPT tools","tools":[{"name":"echo","description":"Echo text back","package":"@kody-smoke/profile-tools","export":"echo","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}},"annotations":{"readOnlyHint":true}}]}}}'
       # The secrets scenario's echo server runs on the runner; the container
       # reaches it over http as host.docker.internal.
       # Email / browser smoke defaults (not in wrangler.jsonc — single-node would
@@ -67,7 +69,7 @@ jobs:
           docker compose logs kody
           exit 1
       - name: Smoke
-        run: KODY_URL=$KODY_PUBLIC_URL SMOKE_ECHO_HOST=host.docker.internal npm run smoke:cron
+        run: KODY_URL=$KODY_PUBLIC_URL SMOKE_ECHO_HOST=host.docker.internal SMOKE_REQUIRE_PROFILE_TOOLS=1 npm run smoke:cron
       - name: Container logs
         if: failure()
         run: docker compose logs kody

@@ -20,6 +20,7 @@ import {
 } from './protocol.ts'
 import { constantTimeEqualString } from '../auth/password.ts'
 import { buildCliClientIdMetadataDocument, cliClientId } from './cli-client-metadata.ts'
+import { forcedProfileForClient, profileFromScope } from './tool-profiles.ts'
 
 export type OAuthClient = ClientRegistration & {
 	clientId: string
@@ -56,6 +57,28 @@ export type ResolvedAccessToken = {
 	clientName: string
 	scope: string
 	expiresAt: string
+	/**
+	 * Tool profile the token is limited to, or null for a full grant. Taken from
+	 * the token row, the grant scope and the client's redirect URIs; any one of
+	 * them limits the token, and two different profiles resolve to "!conflict"
+	 * (no tools).
+	 */
+	profile: string | null
+}
+
+/** Adds `oauth_tokens.profile` to tables created before tool profiles. */
+export function ensureOAuthServerColumns(sql: SqlStorage) {
+	const columns = sql
+		.exec<{ name: string }>(`SELECT name FROM pragma_table_info('oauth_tokens')`)
+		.toArray()
+		.map((row) => row.name)
+	if (!columns.includes('profile')) sql.exec(`ALTER TABLE oauth_tokens ADD COLUMN profile TEXT`)
+}
+
+function strictestProfile(candidates: Array<string | null>): string | null {
+	const found = new Set(candidates.filter((value): value is string => value !== null))
+	if (found.size === 0) return null
+	return found.size === 1 ? [...found][0]! : '!conflict'
 }
 
 export const oauthServerSchema = `
@@ -101,7 +124,8 @@ export const oauthServerSchema = `
 		created_at TEXT NOT NULL,
 		expires_at TEXT NOT NULL,
 		replaced_at TEXT,
-		replay_json TEXT
+		replay_json TEXT,
+		profile TEXT
 	);
 	CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens(grant_id);
 	CREATE INDEX IF NOT EXISTS oauth_tokens_family ON oauth_tokens(family_id);
@@ -147,6 +171,7 @@ export class OAuthServerStore {
 		this.sql = sql
 		this.keyring = keyring
 		this.cliClientId = publicUrl ? cliClientId(publicUrl) : null
+		ensureOAuthServerColumns(sql)
 		if (publicUrl) this.ensureCliClient(publicUrl)
 	}
 
@@ -331,7 +356,11 @@ export class OAuthServerStore {
 
 	// ------------------------------------------------------------------- grants
 
-	/** Idempotent per (user, client): re-authorizing widens scope and starts a new family. */
+	/**
+	 * Idempotent per (user, client): re-authorizing unions scope and starts a new
+	 * family. A `kody:profile:*` scope only narrows, so once a grant is limited
+	 * it stays limited until the user revokes it.
+	 */
 	grantEnsure(input: { userId: string; clientId: string; scope: string }) {
 		const now = new Date().toISOString()
 		const existing = this.sql
@@ -415,21 +444,24 @@ export class OAuthServerStore {
 		const accessToken = randomToken('mcpat', 32)
 		const refreshToken = randomToken('mcprt', 32)
 		const now = Date.now()
+		const profile = profileFromScope(scope)
 		this.sql.exec(
-			`INSERT INTO oauth_tokens (token_hash, kind, grant_id, family_id, created_at, expires_at) VALUES (?, 'access', ?, ?, ?, ?)`,
+			`INSERT INTO oauth_tokens (token_hash, kind, grant_id, family_id, created_at, expires_at, profile) VALUES (?, 'access', ?, ?, ?, ?, ?)`,
 			await sha256Hex(accessToken),
 			grantId,
 			familyId,
 			new Date(now).toISOString(),
 			new Date(now + accessTokenTtlSeconds * 1000).toISOString(),
+			profile,
 		)
 		this.sql.exec(
-			`INSERT INTO oauth_tokens (token_hash, kind, grant_id, family_id, created_at, expires_at) VALUES (?, 'refresh', ?, ?, ?, ?)`,
+			`INSERT INTO oauth_tokens (token_hash, kind, grant_id, family_id, created_at, expires_at, profile) VALUES (?, 'refresh', ?, ?, ?, ?, ?)`,
 			await sha256Hex(refreshToken),
 			grantId,
 			familyId,
 			new Date(now).toISOString(),
 			new Date(now + refreshTokenTtlMs).toISOString(),
+			profile,
 		)
 		this.sql.exec('UPDATE oauth_grants SET last_used_at = ? WHERE id = ?', new Date(now).toISOString(), grantId)
 		return {
@@ -445,7 +477,12 @@ export class OAuthServerStore {
 	async tokensIssue(input: { grantId: string; clientId: string; scope: string }) {
 		this.purge()
 		this.touchClient(input.clientId)
-		return this.mintPair(input.grantId, randomId('fam'), input.scope)
+		// The grant's stored scope wins: a profile already on the grant keeps
+		// limiting tokens even when this consent asked for less.
+		const grant = this.sql
+			.exec<{ scope: string }>('SELECT scope FROM oauth_grants WHERE id = ?', input.grantId)
+			.toArray()[0]
+		return this.mintPair(input.grantId, randomId('fam'), grant?.scope ?? input.scope)
 	}
 
 	/**
@@ -505,8 +542,10 @@ export class OAuthServerStore {
 				client_id: string
 				client_name: string
 				scope: string
+				profile: string | null
+				redirect_uris_json: string
 			}>(
-				`SELECT t.grant_id, t.expires_at, g.user_id, g.client_id, c.client_name, g.scope
+				`SELECT t.grant_id, t.expires_at, g.user_id, g.client_id, c.client_name, g.scope, t.profile, c.redirect_uris_json
 				 FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN oauth_clients c ON c.client_id = g.client_id
 				 WHERE t.token_hash = ? AND t.kind = 'access'`,
 				await sha256Hex(token),
@@ -520,6 +559,11 @@ export class OAuthServerStore {
 			clientName: row.client_name,
 			scope: row.scope,
 			expiresAt: row.expires_at,
+			profile: strictestProfile([
+				row.profile,
+				profileFromScope(row.scope),
+				forcedProfileForClient({ redirectUris: JSON.parse(row.redirect_uris_json) as Array<string> }),
+			]),
 		}
 	}
 

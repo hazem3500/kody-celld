@@ -369,3 +369,75 @@ describe('OAuthServerStore grants and tokens', () => {
 		assert.equal((await s.accessTokenResolve(b.tokens.access_token))?.userId, 'user_b')
 	})
 })
+
+describe('OAuthServerStore tool profiles', () => {
+	async function connect(s: OAuthServerStore, clientId: string, scope: string, userId = 'user_a') {
+		const code = await s.codeIssue({
+			clientId,
+			userId,
+			redirectUri: 'https://app.example/cb',
+			codeChallenge: await pkceChallenge(verifier),
+			scope,
+			resource,
+		})
+		const consumed = (await s.codeConsume(code))!
+		const grantId = s.grantEnsure({ userId, clientId, scope: consumed.scope })
+		return s.tokensIssue({ grantId, clientId, scope: consumed.scope })
+	}
+
+	it('stores the profile on tokens and keeps it across refresh', async () => {
+		const { db, store: s } = store()
+		const client = await s.clientRegister(registration())
+		const tokens = await connect(s, client.clientId, 'openid kody:profile:chatgpt')
+		assert.equal((await s.accessTokenResolve(tokens.access_token))?.profile, 'chatgpt')
+		const rows = db.prepare('SELECT DISTINCT profile FROM oauth_tokens').all() as Array<{ profile: string | null }>
+		assert.deepEqual(
+			rows.map((row) => row.profile),
+			['chatgpt'],
+		)
+		const refreshed = await s.tokensRefresh({ refreshToken: tokens.refresh_token, clientId: client.clientId })
+		assert.match(refreshed.scope, /kody:profile:chatgpt/)
+		assert.equal((await s.accessTokenResolve(refreshed.access_token))?.profile, 'chatgpt')
+	})
+
+	it('never widens a limited grant on re-authorization', async () => {
+		const { store: s } = store()
+		const client = await s.clientRegister(registration())
+		await connect(s, client.clientId, 'openid kody:profile:chatgpt')
+		const again = await connect(s, client.clientId, 'openid profile email')
+		assert.match(again.scope, /kody:profile:chatgpt/)
+		assert.equal((await s.accessTokenResolve(again.access_token))?.profile, 'chatgpt')
+	})
+
+	it('limits a ChatGPT-redirect client even if its grant predates profiles', async () => {
+		const { store: s } = store()
+		const client = await s.clientRegister(
+			registration({ redirectUris: ['https://chatgpt.com/connector_platform_oauth_redirect'] }),
+		)
+		// A full-scope grant, as an older server would have stored it.
+		const tokens = await connect(s, client.clientId, 'openid profile email')
+		assert.equal((await s.accessTokenResolve(tokens.access_token))?.profile, 'chatgpt')
+	})
+
+	it('full grants resolve with no profile', async () => {
+		const { store: s } = store()
+		const { tokens } = await authorized(s)
+		assert.equal((await s.accessTokenResolve(tokens.access_token))?.profile, null)
+	})
+
+	it('adds the profile column to an older oauth_tokens table', () => {
+		const { db, sql } = memorySql()
+		sql.exec(oauthServerSchema.replace(',\n\t\tprofile TEXT', ''))
+		const before = db.prepare(`SELECT name FROM pragma_table_info('oauth_tokens')`).all() as Array<{ name: string }>
+		assert.equal(
+			before.some((row) => row.name === 'profile'),
+			false,
+		)
+		new OAuthServerStore(sql, () => keyring)
+		const after = db.prepare(`SELECT name FROM pragma_table_info('oauth_tokens')`).all() as Array<{ name: string }>
+		assert.equal(
+			after.some((row) => row.name === 'profile'),
+			true,
+		)
+	})
+})

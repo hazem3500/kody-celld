@@ -3,7 +3,7 @@
 //
 //   node smoke/run.mjs                 # all scenarios, skips the ~1-2 minute real-cron wait
 //   node smoke/run.mjs --wait-cron     # also waits for celld's cron trigger to fire a job
-//   node smoke/run.mjs --only secrets  # one scenario (mcp | api | packages | secrets | jobs | runs | limits | memory | blobs | browser | webhooks | email | mail-bridge | integrations | mcp-servers | mcp-oauth | secret-providers | oauth-server | web | npm | install | community | apps)
+//   node smoke/run.mjs --only secrets  # one scenario (mcp | api | packages | secrets | jobs | runs | limits | memory | blobs | browser | webhooks | email | mail-bridge | integrations | mcp-servers | mcp-oauth | secret-providers | oauth-server | tool-profiles | web | npm | install | community | apps)
 //   SMOKE_OFFLINE=1 node smoke/run.mjs      # skip the parts that need esm.sh / GitHub
 //   SMOKE_AI_MOCK=1 node smoke/run.mjs --only memory  # with smoke/ai-mock-server.mjs + KODY_AI_* set
 //   SMOKE_MAIL_BRIDGE=1 node smoke/run.mjs --only mail-bridge  # real SMTP sidecar (needs `npm ci` in mail-bridge/)
@@ -29,6 +29,7 @@ import { smokeMcpOAuth } from './mcp-oauth.mjs'
 import { smokeMemory } from './memory.mjs'
 import { smokeNpm } from './npm.mjs'
 import { smokeOAuthServer } from './oauth-server.mjs'
+import { smokeToolProfiles } from './tool-profiles.mjs'
 import { smokePackages } from './packages.mjs'
 import { smokeSecretProviders } from './secret-providers.mjs'
 import { smokeSecrets } from './secrets.mjs'
@@ -60,6 +61,7 @@ const scenarios = [
 	['mcp-oauth', smokeMcpOAuth],
 	['secret-providers', smokeSecretProviders],
 	['oauth-server', smokeOAuthServer],
+	['tool-profiles', smokeToolProfiles],
 	['web', smokeWeb],
 	['npm', smokeNpm],
 	['install', smokeInstall],
@@ -69,7 +71,7 @@ const scenarios = [
 
 if (scenarios.length === 0) {
 	console.error(
-		`Unknown scenario "${only}". Choose one of: mcp, api, packages, secrets, jobs, runs, limits, memory, blobs, browser, webhooks, email, mail-bridge, integrations, mcp-servers, mcp-oauth, secret-providers, oauth-server, web, npm, install, community, apps`,
+		`Unknown scenario "${only}". Choose one of: mcp, api, packages, secrets, jobs, runs, limits, memory, blobs, browser, webhooks, email, mail-bridge, integrations, mcp-servers, mcp-oauth, secret-providers, oauth-server, tool-profiles, web, npm, install, community, apps`,
 	)
 	process.exit(2)
 }

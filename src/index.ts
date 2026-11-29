@@ -23,7 +23,7 @@ import { dispatchDueJobs, dispatchDueWorkflows } from './jobs/dispatcher.ts'
 import { recordAudit } from './lib/audit.ts'
 import { errorStatus, errorToJson, KodyError } from './lib/errors.ts'
 import { limitsFromEnv, parseQuotaOverride, quotasFromEnv } from './lib/limits.ts'
-import { handleMcpRequest } from './mcp/server.ts'
+import { handleMcpRequest, mcpCallerOf } from './mcp/server.ts'
 import { isLegacyCapabilityApiPath, withLegacyCapabilityApiDeprecation } from './api/legacy-deprecation.ts'
 import { handleApiRequest } from './api/http-handler.ts'
 import { handleOAuth, isOAuthRoute } from './oauth/routes.ts'
@@ -504,7 +504,7 @@ export default {
 			}
 			if (url.pathname === '/mcp') {
 				if (request.method === 'OPTIONS') return mcpPreflight()
-				const auth = await authenticateBearer(request, env)
+				const auth = await authenticateBearer(request, env, { allowProfile: true })
 				if (!auth) {
 					return mcpUnauthorized(
 						env,
@@ -514,7 +514,7 @@ export default {
 							: 'Authenticate with OAuth (see resource_metadata) or a Kody API token (Authorization: Bearer <token>).',
 					)
 				}
-				return await handleMcpRequest(request, capabilityContext(env, ctx, auth), env)
+				return await handleMcpRequest(request, capabilityContext(env, ctx, auth), env, mcpCallerOf(auth))
 			}
 			if (isOAuthRoute(url.pathname)) return await handleOAuth(request, env, url)
 			if (isSigninRoute(url.pathname)) return await handleSignin(request, env, url)

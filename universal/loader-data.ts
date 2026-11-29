@@ -611,6 +611,8 @@ export type AppLoaderData =
 			clientName: string
 			clientUri: string | null
 			redirectHost: string
+			/** Tool profile this grant is limited to (docs/mcp-tool-profiles.md), or null for a full grant. */
+			toolProfile?: string | null
 			action: string
 			csrf: string
 			q: string

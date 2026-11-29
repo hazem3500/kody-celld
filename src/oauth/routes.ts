@@ -8,6 +8,7 @@ import { cliClientId, cliClientMetadataPath, cliClientMetadataResponse } from '.
 import { renderStartDocument } from '#app/start-render.ts'
 import { contentSecurityPolicyWithFormAction } from '#app/security-headers.ts'
 import { clientMetadataResponse } from './client-metadata.ts'
+import { grantScopeFor, toolProfilesFromEnv } from './tool-profiles.ts'
 import { appSessionOf, readForm, redirect } from '../web/http.ts'
 import { assertCsrf, readWebSession } from '../web/session.ts'
 import {
@@ -210,6 +211,14 @@ async function handleAuthorize(request: Request, env: Env, url: URL) {
 		return authorizeErrorPage(request, error)
 	}
 	const { client, authorize } = loaded
+	// A ChatGPT/OpenAI client is forced into its tool profile here; other
+	// clients get one only if they asked for a configured kody:profile:<name>.
+	const granted = grantScopeFor({
+		baseScope: authorize.scope,
+		requestedScope: params.get('scope'),
+		client,
+		profiles: toolProfilesFromEnv(env),
+	})
 
 	if (!session) {
 		const next = `${oauthPaths.authorize}?${params.toString()}`
@@ -232,6 +241,7 @@ async function handleAuthorize(request: Request, env: Env, url: URL) {
 				clientName: client.clientName,
 				clientUri: client.clientUri,
 				redirectHost: new URL(authorize.redirectUri).host || authorize.redirectUri,
+				toolProfile: granted.profile,
 				action: oauthPaths.authorize,
 				csrf: session.csrf,
 				q,
@@ -260,14 +270,18 @@ async function handleAuthorize(request: Request, env: Env, url: URL) {
 		userId: session.user.id,
 		redirectUri: authorize.redirectUri,
 		codeChallenge: authorize.codeChallenge,
-		scope: authorize.scope,
+		scope: granted.scope,
 		resource: authorize.resource,
 	})
 	await recordAudit(env, {
 		actor: `user:${session.user.id}`,
 		action: 'mcp_client.authorize',
 		target: client.clientId,
-		details: { clientName: client.clientName, redirectHost: new URL(authorize.redirectUri).host },
+		details: {
+			clientName: client.clientName,
+			redirectHost: new URL(authorize.redirectUri).host,
+			toolProfile: granted.profile,
+		},
 	})
 	return redirect(
 		redirectWithParams(authorize.redirectUri, {
@@ -356,7 +370,8 @@ async function handleUserinfo(request: Request, env: Env) {
 	if (request.method !== 'GET' && request.method !== 'POST') {
 		throw new OAuthProtocolError('invalid_request', 'GET or POST only.', 405)
 	}
-	const principal = await authenticateBearer(request, env)
+	// Identity only (no assistant access), so limited profile tokens may read it.
+	const principal = await authenticateBearer(request, env, { allowProfile: true })
 	if (!principal) return mcpUnauthorized(env, request, 'A valid access token is required.')
 	return oauthJson({
 		sub: principal.user.id,
