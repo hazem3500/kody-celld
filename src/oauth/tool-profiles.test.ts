@@ -78,16 +78,17 @@ describe('forced profiles and scopes', () => {
 		assert.equal(profileFromScope('openid profile email'), null)
 		assert.equal(profileFromScope('openid kody:profile:chatgpt'), 'chatgpt')
 		assert.equal(profileFromScope('kody:profile:a kody:profile:b'), '!conflict')
+		assert.equal(profileFromScope('openid kody:profile:'), '!conflict')
 	})
 
 	it('grants exactly the profile for forced clients and only configured opt-ins', () => {
 		const profiles = parseToolProfiles(JSON.stringify(config))
 		const chatgpt = { redirectUris: ['https://chatgpt.com/connector_platform_oauth_redirect'] }
 		const other = { redirectUris: ['http://127.0.0.1:9/cb'] }
-		assert.deepEqual(
-			grantScopeFor({ baseScope: 'openid', requestedScope: 'openid', client: chatgpt, profiles }),
-			{ scope: 'openid kody:profile:chatgpt', profile: 'chatgpt' },
-		)
+		assert.deepEqual(grantScopeFor({ baseScope: 'openid', requestedScope: 'openid', client: chatgpt, profiles }), {
+			scope: 'openid kody:profile:chatgpt',
+			profile: 'chatgpt',
+		})
 		// Forced even with no profiles configured (then it simply has no tools).
 		assert.equal(
 			grantScopeFor({ baseScope: '', requestedScope: null, client: chatgpt, profiles: parseToolProfiles(undefined) })

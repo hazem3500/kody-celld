@@ -164,16 +164,23 @@ async function callProfileTool(name: string, args: Record<string, unknown>, ctx:
 		)
 	}
 	const { caller: _ignored, ...rest } = args
-	const result = await executeRun(ctx.env, ctx.exports, {
-		kind: 'package',
-		user: ctx.user,
-		entry: { kind: 'package', packageName: tool.packageName, exportName: tool.exportName },
-		params: {
-			...rest,
-			caller: { via: profile, tool: tool.name, grantId: caller.grantId, clientName: caller.clientName },
-		},
-		trigger: `mcp_profile:${profile}`,
-	})
+	let result: Awaited<ReturnType<typeof executeRun>>
+	try {
+		result = await executeRun(ctx.env, ctx.exports, {
+			kind: 'package',
+			user: ctx.user,
+			entry: { kind: 'package', packageName: tool.packageName, exportName: tool.exportName },
+			params: {
+				...rest,
+				caller: { via: profile, tool: tool.name, grantId: caller.grantId, clientName: caller.clientName },
+			},
+			trigger: `mcp_profile:${profile}`,
+		})
+	} catch (error) {
+		// A missing package, sealed entry or quota throws before a result; it is still one audited call.
+		await audit('error')
+		throw error
+	}
 	await audit(result.ok ? 'ok' : 'error')
 	// Profile clients get the export's result (or error), not run logs or gateway details.
 	const payload = result.ok

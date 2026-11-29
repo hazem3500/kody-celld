@@ -8,14 +8,14 @@ token that can run arbitrary code.
 
 ## What a profile token can and cannot do
 
-| | Full grant | Profile grant |
-|---|---|---|
-| `tools/list` on `/mcp` | `search`, `execute` | the profile's tools only |
-| `search`, `execute`, any other tool name | yes | `tool_not_allowed` tool error (audited) |
-| `/v1`, `/api/*` | yes | `403 profile_token_not_allowed` |
-| `/admin`, package apps, signin | as before (admin token / browser session) | not accepted |
-| `/oauth/userinfo` | yes | yes (identity only) |
-| Refresh | rotates | rotates, keeps the profile |
+|                                          | Full grant                                | Profile grant                           |
+| ---------------------------------------- | ----------------------------------------- | --------------------------------------- |
+| `tools/list` on `/mcp`                   | `search`, `execute`                       | the profile's tools only                |
+| `search`, `execute`, any other tool name | yes                                       | `tool_not_allowed` tool error (audited) |
+| `/v1`, `/api/*`                          | yes                                       | `403 profile_token_not_allowed`         |
+| `/admin`, package apps, signin           | as before (admin token / browser session) | not accepted                            |
+| `/oauth/userinfo`                        | yes                                       | yes (identity only)                     |
+| Refresh                                  | rotates                                   | rotates, keeps the profile              |
 
 - **Forced profiles.** An OAuth client whose registered redirect URIs include a
   ChatGPT/OpenAI host (`chatgpt.com`, `*.chatgpt.com`, `openai.com`,

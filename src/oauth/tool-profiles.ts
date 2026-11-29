@@ -69,7 +69,8 @@ export function profileFromScope(scope: string): string | null {
 		.map((part) => part.slice(profileScopePrefix.length))
 	// Two different profiles on one grant can only come from tampering: refuse both.
 	if (found.length === 0) return null
-	return new Set(found).size === 1 ? found[0]! : '!conflict'
+	// An empty name ("kody:profile:") must not read as a full grant.
+	return new Set(found).size === 1 && found[0] ? found[0] : '!conflict'
 }
 
 export function profileScope(profile: string) {

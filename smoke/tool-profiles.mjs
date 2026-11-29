@@ -111,6 +111,7 @@ export async function smokeToolProfiles({ mcp }) {
 				description: 'Tool-profile smoke exports (kody-celld smoke)',
 				exports: { '.': './echo.js', './echo': './echo.js' },
 			}),
+			'README.md': '# Tool-profile smoke\n\nEchoes its params and the server-set caller.',
 			'echo.js':
 				'export default async function echo(params = {}) { return { text: params.text ?? null, caller: params.caller ?? null } }',
 		},
@@ -204,7 +205,11 @@ export async function smokeToolProfiles({ mcp }) {
 
 	// --- full grants unchanged ----------------------------------------------------
 	const full = await listToolNames(unknownProfile.tokens.access_token)
-	assert(full.names.includes('search') && full.names.includes('execute'), 'full grant lists search + execute', full.names)
+	assert(
+		full.names.includes('search') && full.names.includes('execute'),
+		'full grant lists search + execute',
+		full.names,
+	)
 	const ran = await full.client.run('export default async function main() { return 6 * 7 }')
 	assert(ran === 42, 'full grant still executes', ran)
 	const fullV1 = await bearerStatus('/v1/packages', unknownProfile.tokens.access_token)
@@ -214,9 +219,16 @@ export async function smokeToolProfiles({ mcp }) {
 	// --- audit --------------------------------------------------------------------
 	const audit = await admin.audit({ action: 'mcp_profile.call', limit: 50 })
 	const entries = audit.json.entries.filter((entry) => entry.action === 'mcp_profile.call')
-	assert(entries.some((entry) => entry.details?.outcome === 'refused'), 'refused profile calls are audited', entries)
+	assert(
+		entries.some((entry) => entry.details?.outcome === 'refused'),
+		'refused profile calls are audited',
+		entries,
+	)
 	if (names.includes('echo')) {
-		assert(entries.some((entry) => entry.target === 'echo' && entry.details?.outcome === 'ok'), 'ok calls audited')
+		assert(
+			entries.some((entry) => entry.target === 'echo' && entry.details?.outcome === 'ok'),
+			'ok calls audited',
+		)
 	}
 	const auditText = JSON.stringify(entries)
 	assert(!auditText.includes('mcpat_') && !auditText.includes('"hi"'), 'audit holds no tokens or arguments')
