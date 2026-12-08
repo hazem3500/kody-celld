@@ -26,7 +26,8 @@ function answerDns(url: URL, dns: Record<string, string>) {
 }
 
 export type TestOAuthOptions = {
-	mode: 'dynamic' | 'metadata' | 'preregistered' | 'none'
+	/** 'both' advertises dynamic registration and CIMD but cannot fetch URL client ids (a client metadata document on a private host). */
+	mode: 'dynamic' | 'metadata' | 'both' | 'preregistered' | 'none'
 	/** client_id → optional secret (pre-registered clients) */
 	clients?: Record<string, { secret?: string }>
 	accessTtlSeconds?: number
@@ -124,15 +125,15 @@ function createTestAuthorizationServer(origin: string, options: TestOAuthOptions
 				issuer: origin,
 				authorization_endpoint: `${origin}/authorize`,
 				token_endpoint: `${origin}/token`,
-				...(options.mode === 'dynamic' ? { registration_endpoint: `${origin}/register` } : {}),
-				...(options.mode === 'metadata' ? { client_id_metadata_document_supported: true } : {}),
+				...(options.mode === 'dynamic' || options.mode === 'both' ? { registration_endpoint: `${origin}/register` } : {}),
+				...(options.mode === 'metadata' || options.mode === 'both' ? { client_id_metadata_document_supported: true } : {}),
 				response_types_supported: ['code'],
 				grant_types_supported: ['authorization_code', 'refresh_token'],
 				code_challenge_methods_supported: ['S256'],
 				token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
 			})
 		}
-		if (url.pathname === '/register' && request.method === 'POST' && options.mode === 'dynamic') {
+		if (url.pathname === '/register' && request.method === 'POST' && (options.mode === 'dynamic' || options.mode === 'both')) {
 			const body = (await request.json()) as { redirect_uris?: Array<string>; token_endpoint_auth_method?: string }
 			state.registrations++
 			const id = `dyn-${state.registrations}`

@@ -20,6 +20,7 @@ import {
 	mcpBrowserFormActionOrigin,
 	mcpOAuthScopes,
 	mcpOAuthUrls,
+	mcpOAuthUrlsForMode,
 	pickClientMode,
 	probeMcpOAuth,
 } from './oauth.ts'
@@ -453,8 +454,10 @@ export async function startMcpOAuth(
 	const begun = await beginMcpAuthorization({
 		...(challengeScope ? { scope: challengeScope } : {}),
 		serverUrl: record.url,
-		urls,
-		client: clientMode === 'metadata' ? null : (stored.client?.information ?? null),
+		urls: mcpOAuthUrlsForMode(urls, clientMode),
+		// Reuse a stored client only when it was made for this mode: a CIMD client id left from an earlier attempt must
+		// not ride along on a dynamic registration start.
+		client: clientMode !== 'metadata' && stored.client?.mode === clientMode ? stored.client.information : null,
 		discovery,
 		fetchFn,
 	})

@@ -575,6 +575,21 @@ describe('OAuth servers', () => {
 		assert.equal(store.get('oa')!.oauth!.clientId, 'https://kody.example.com/oauth/client-metadata.json')
 	})
 
+	it('a server offering both DCR and CIMD registers dynamically, dropping a stored CIMD client (unreachable metadata URL)', async () => {
+		const { deps, server, store, oauth } = await setup({ oauth: { mode: 'both' } })
+		const httpsDeps = { ...deps, publicUrl: 'https://kody.example.com' }
+		await addMcpServer(httpsDeps, { name: 'oa', url })
+		await oauth.saveClient('oa', {
+			mode: 'metadata',
+			information: { client_id: 'https://kody.example.com/oauth/client-metadata.json' },
+		})
+		const finished = await authorizeThroughBrowser(httpsDeps, server, 'oa')
+		assert.equal(finished.ok, true, finished.message ?? '')
+		assert.equal(store.get('oa')!.status, 'ready')
+		assert.equal(oauth.summary('oa')!.clientMode, 'dynamic')
+		assert.match(store.get('oa')!.oauth!.clientId ?? '', /^dyn-/)
+	})
+
 	it('authorizing a second time (issuer-stamped stored client, no savedClient) still completes', async () => {
 		for (const mode of ['dynamic', 'preregistered'] as const) {
 			const { deps, server, store, oauth } = await setup({
