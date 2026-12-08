@@ -152,15 +152,25 @@ export async function probeMcpOAuth(
 	return discovery
 }
 
+/**
+ * Pre-registered first, then dynamic client registration, then a client metadata document (CIMD). DCR goes before
+ * CIMD because a CIMD client id only works when the authorization server can fetch Kody's metadata URL, which fails
+ * for a Kody behind a private network (Sentry: "client metadata could not be retrieved"); DCR needs no inbound fetch.
+ */
 export function pickClientMode(
 	discovery: OAuthDiscoveryState,
 	options: { hasPreregistered: boolean; clientMetadataUrl: string | null },
 ): McpOAuthClientMode | null {
 	const metadata = discovery.authorizationServerMetadata as Record<string, unknown> | undefined
 	if (options.hasPreregistered) return 'preregistered'
-	if (options.clientMetadataUrl && metadata?.client_id_metadata_document_supported === true) return 'metadata'
 	if (typeof metadata?.registration_endpoint === 'string') return 'dynamic'
+	if (options.clientMetadataUrl && metadata?.client_id_metadata_document_supported === true) return 'metadata'
 	return null
+}
+
+/** The URLs one authorization attempt hands the SDK: only a CIMD attempt carries the metadata URL, or auth() would pick it. */
+export function mcpOAuthUrlsForMode(urls: McpOAuthUrls, mode: McpOAuthClientMode): McpOAuthUrls {
+	return mode === 'metadata' ? urls : { ...urls, clientMetadataUrl: null }
 }
 
 export function mcpOAuthScopes(discovery: OAuthDiscoveryState, challenge?: string | null): Array<string> {
