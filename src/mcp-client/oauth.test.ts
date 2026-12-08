@@ -55,6 +55,7 @@ describe('probeMcpOAuth / pickClientMode', () => {
 		for (const [mode, expected] of [
 			['dynamic', 'dynamic'],
 			['metadata', 'metadata'],
+			['both', 'dynamic'],
 			['none', null],
 		] as const) {
 			const server = startTestMcpServer({ oauth: { mode } })
