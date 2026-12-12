@@ -10,6 +10,7 @@ import type { EmailEnv } from './email/config.ts'
 import type { NpmEnv } from './execute/npm-config.ts'
 import type { LimitEnv } from './lib/limits.ts'
 import type { McpEnv } from './mcp-client/policy.ts'
+import type { AccessTokenGraceEnv } from './oauth/protocol.ts'
 import type { PackageSourceEnv } from './packages/install.ts'
 
 export type Env = LimitEnv &
@@ -18,6 +19,7 @@ export type Env = LimitEnv &
 	BrowserEnv &
 	EmailEnv &
 	McpEnv &
+	AccessTokenGraceEnv &
 	NpmEnv &
 	PackageSourceEnv & {
 		LOADER: WorkerLoader

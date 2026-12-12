@@ -14,6 +14,8 @@ const mcpVars = [
 	'KODY_MCP_CALL_TIMEOUT_MS',
 	'KODY_DNS_RESOLVER_URL',
 	'KODY_QUOTA_MCP_SERVERS',
+	'KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS',
+	'KODY_OAUTH_ACCESS_GRACE_SECONDS',
 ] as const
 
 function tunableRegex(): RegExp {

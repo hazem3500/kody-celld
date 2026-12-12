@@ -11,10 +11,12 @@ import { KodyError } from '../lib/errors.ts'
 import {
 	accessTokenTtlSeconds,
 	codeTtlMs,
+	noAccessTokenGrace,
 	OAuthProtocolError,
 	refreshReplayGraceMs,
 	refreshTokenTtlMs,
 	unusedClientTtlMs,
+	type AccessTokenGrace,
 	type ClientRegistration,
 	type TokenEndpointAuthMethod,
 } from './protocol.ts'
@@ -142,10 +144,17 @@ export class OAuthServerStore {
 	private readonly sql: SqlStorage
 	private readonly keyring: () => Promise<MasterKeyring>
 	private readonly cliClientId: string | null
+	private readonly accessGrace: AccessTokenGrace
 
-	constructor(sql: SqlStorage, keyring: () => Promise<MasterKeyring>, publicUrl?: string) {
+	constructor(
+		sql: SqlStorage,
+		keyring: () => Promise<MasterKeyring>,
+		publicUrl?: string,
+		accessGrace: AccessTokenGrace = noAccessTokenGrace,
+	) {
 		this.sql = sql
 		this.keyring = keyring
+		this.accessGrace = accessGrace
 		this.cliClientId = publicUrl ? cliClientId(publicUrl) : null
 		if (publicUrl) this.ensureCliClient(publicUrl)
 	}
@@ -411,7 +420,23 @@ export class OAuthServerStore {
 
 	// ------------------------------------------------------------------- tokens
 
-	private async mintPair(grantId: string, familyId: string, scope: string): Promise<TokenResponse> {
+	/** Seconds an access token outlives its advertised expiry; 0 unless the client is allowlisted. */
+	private accessGraceSeconds(clientId: string) {
+		return this.accessGrace.clientIds.has(clientId) ? this.accessGrace.seconds : 0
+	}
+
+	/**
+	 * The stored access `expires_at` is the real end (advertised TTL + the
+	 * client's grace); `expires_in` always advertises the TTL so clients still
+	 * refresh hourly.
+	 */
+	private async mintPair(input: {
+		grantId: string
+		familyId: string
+		clientId: string
+		scope: string
+	}): Promise<TokenResponse> {
+		const { grantId, familyId, scope } = input
 		const accessToken = randomToken('mcpat', 32)
 		const refreshToken = randomToken('mcprt', 32)
 		const now = Date.now()
@@ -421,7 +446,7 @@ export class OAuthServerStore {
 			grantId,
 			familyId,
 			new Date(now).toISOString(),
-			new Date(now + accessTokenTtlSeconds * 1000).toISOString(),
+			new Date(now + (accessTokenTtlSeconds + this.accessGraceSeconds(input.clientId)) * 1000).toISOString(),
 		)
 		this.sql.exec(
 			`INSERT INTO oauth_tokens (token_hash, kind, grant_id, family_id, created_at, expires_at) VALUES (?, 'refresh', ?, ?, ?, ?)`,
@@ -445,7 +470,12 @@ export class OAuthServerStore {
 	async tokensIssue(input: { grantId: string; clientId: string; scope: string }) {
 		this.purge()
 		this.touchClient(input.clientId)
-		return this.mintPair(input.grantId, randomId('fam'), input.scope)
+		return this.mintPair({
+			grantId: input.grantId,
+			familyId: randomId('fam'),
+			clientId: input.clientId,
+			scope: input.scope,
+		})
 	}
 
 	/**
@@ -482,10 +512,19 @@ export class OAuthServerStore {
 		}
 		// Rotate: retire the family's current access tokens, drop older replay
 		// snapshots (only the immediately previous token may be replayed), mark
-		// this refresh token replaced.
-		this.sql.exec(`DELETE FROM oauth_tokens WHERE family_id = ? AND kind = 'access'`, row.family_id)
+		// this refresh token replaced. An allowlisted client's earlier access
+		// tokens are kept until their stored expiry, so processes launched with
+		// one keep working; reuse detection and revocation still end them.
+		if (!this.accessGraceSeconds(row.client_id)) {
+			this.sql.exec(`DELETE FROM oauth_tokens WHERE family_id = ? AND kind = 'access'`, row.family_id)
+		}
 		this.sql.exec('UPDATE oauth_tokens SET replay_json = NULL WHERE family_id = ?', row.family_id)
-		const fresh = await this.mintPair(row.grant_id, row.family_id, row.scope)
+		const fresh = await this.mintPair({
+			grantId: row.grant_id,
+			familyId: row.family_id,
+			clientId: row.client_id,
+			scope: row.scope,
+		})
 		this.sql.exec(
 			'UPDATE oauth_tokens SET replaced_at = ?, replay_json = ? WHERE token_hash = ?',
 			new Date(now).toISOString(),
