@@ -11,7 +11,7 @@ import type { Env } from '../env.ts'
 import { buildMasterKeyring, randomId, randomToken, sha256Hex, type MasterKeyring } from '../lib/crypto.ts'
 import { KodyError } from '../lib/errors.ts'
 import { limitsFromEnv } from '../lib/limits.ts'
-import { type ClientRegistration, type TokenEndpointAuthMethod } from '../oauth/protocol.ts'
+import { accessTokenGraceFromEnv, type ClientRegistration, type TokenEndpointAuthMethod } from '../oauth/protocol.ts'
 import { OAuthServerStore, oauthServerSchema } from '../oauth/server-store.ts'
 import {
 	CommunityStore,
@@ -116,7 +116,12 @@ export class RegistryCell extends DurableObject<Env> {
 		this.auditRetentionCount = limitsFromEnv(env).auditRetentionCount
 		this.accounts = new AccountStore(this.ctx.storage.sql)
 		this.apiTokens = new ApiTokenStore(this.ctx.storage.sql)
-		this.oauth = new OAuthServerStore(this.ctx.storage.sql, () => this.keyring(), env.KODY_PUBLIC_URL)
+		this.oauth = new OAuthServerStore(
+			this.ctx.storage.sql,
+			() => this.keyring(),
+			env.KODY_PUBLIC_URL,
+			accessTokenGraceFromEnv(env),
+		)
 	}
 
 	private readonly auditRetentionCount: number

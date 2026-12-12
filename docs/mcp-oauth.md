@@ -52,6 +52,14 @@ GET  /oauth/userinfo
   may replay the token it just used for 60 seconds and gets the same pair
   back; anything older is treated as theft and the whole token family (the
   grant's live tokens) is revoked.
+- **Access-token grace (operator allowlist)**: clients listed in
+  `KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS` get access tokens that keep working
+  `KODY_OAUTH_ACCESS_GRACE_SECONDS` (default 6 h, max 12 h) past the advertised
+  1 hour, and that are not retired when the refresh token rotates. This is for
+  a client that launches processes with a fixed bearer header and refreshes
+  hourly. `expires_in` still says 3600. Revocation, grant disconnect and
+  refresh-token reuse detection end these tokens immediately. Other clients
+  are unaffected.
 - **Revocation**: `POST /oauth/revoke` with an access token kills that token;
   with a refresh token it kills the family. Users can revoke a client at any
   time from `/account/clients` (or `kody.mcpClientRevoke()`), and the operator

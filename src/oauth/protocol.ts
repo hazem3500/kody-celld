@@ -21,6 +21,41 @@ export const oauthPaths = {
 export const oauthScopes = ['openid', 'profile', 'email'] as const
 export const codeTtlMs = 10 * 60 * 1000
 export const accessTokenTtlSeconds = 60 * 60
+
+/**
+ * Access-token grace for operator-allowlisted clients only. An allowlisted
+ * client's access token keeps working `seconds` past its advertised expiry
+ * and past refresh rotation, so a process launched with a fixed bearer header
+ * (OpenMausBot bot runs) survives the client's hourly refresh. The advertised
+ * `expires_in` stays `accessTokenTtlSeconds`, so clients still refresh hourly.
+ * Every other client gets no grace. Revocation and refresh-token reuse
+ * detection still end a token immediately.
+ */
+export type AccessTokenGrace = { clientIds: ReadonlySet<string>; seconds: number }
+export const defaultAccessTokenGraceSeconds = 6 * 60 * 60
+export const maxAccessTokenGraceSeconds = 12 * 60 * 60
+export const noAccessTokenGrace: AccessTokenGrace = { clientIds: new Set(), seconds: 0 }
+
+export type AccessTokenGraceEnv = {
+	/** Comma-separated OAuth client_ids that get the grace; unset = none. */
+	KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS?: string
+	/** Grace in seconds for those clients (default 21600, clamped to 0..43200). */
+	KODY_OAUTH_ACCESS_GRACE_SECONDS?: string
+}
+
+export function accessTokenGraceFromEnv(env: AccessTokenGraceEnv): AccessTokenGrace {
+	const clientIds = new Set(
+		(env.KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS ?? '')
+			.split(',')
+			.map((id) => id.trim())
+			.filter(Boolean),
+	)
+	const raw = env.KODY_OAUTH_ACCESS_GRACE_SECONDS?.trim()
+	const parsed = raw && /^\d+$/.test(raw) ? Number(raw) : defaultAccessTokenGraceSeconds
+	const seconds = Math.min(maxAccessTokenGraceSeconds, Math.max(0, parsed))
+	return clientIds.size && seconds ? { clientIds, seconds } : noAccessTokenGrace
+}
+
 export const refreshTokenTtlMs = 30 * 24 * 60 * 60 * 1000
 /** Presenting the immediately previous refresh token again inside this window replays the same response. */
 export const refreshReplayGraceMs = 60 * 1000

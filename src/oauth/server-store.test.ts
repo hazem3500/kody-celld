@@ -3,7 +3,16 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, it } from 'node:test'
 import { pkceChallenge } from '../integrations/oauth.ts'
 import { buildMasterKeyring, randomToken } from '../lib/crypto.ts'
-import { OAuthProtocolError, refreshReplayGraceMs, verifyPkce, type ClientRegistration } from './protocol.ts'
+import {
+	accessTokenGraceFromEnv,
+	defaultAccessTokenGraceSeconds,
+	maxAccessTokenGraceSeconds,
+	OAuthProtocolError,
+	refreshReplayGraceMs,
+	verifyPkce,
+	type AccessTokenGrace,
+	type ClientRegistration,
+} from './protocol.ts'
 import { OAuthServerStore, oauthServerSchema } from './server-store.ts'
 
 /** Just enough of Durable Object `SqlStorage` for the store. */
@@ -27,10 +36,10 @@ function memorySql() {
 
 const keyring = buildMasterKeyring('unit-test-master-key')
 
-function store(publicUrl?: string) {
+function store(publicUrl?: string, accessGrace?: AccessTokenGrace) {
 	const { db, sql } = memorySql()
 	sql.exec(oauthServerSchema)
-	return { db, store: new OAuthServerStore(sql, () => keyring, publicUrl) }
+	return { db, store: new OAuthServerStore(sql, () => keyring, publicUrl, accessGrace) }
 }
 
 const registration = (over: Partial<ClientRegistration> = {}): ClientRegistration => ({
@@ -367,5 +376,147 @@ describe('OAuthServerStore grants and tokens', () => {
 		s.grantRevokeAll('user_a')
 		assert.equal(await s.accessTokenResolve(a.tokens.access_token), null)
 		assert.equal((await s.accessTokenResolve(b.tokens.access_token))?.userId, 'user_b')
+	})
+})
+
+describe('OAuthServerStore access-token grace (allowlisted clients only)', () => {
+	const hour = 60 * 60 * 1000
+	const graceSeconds = defaultAccessTokenGraceSeconds
+
+	/** A store whose grace allowlist is filled in after the client registers (DCR assigns the id). */
+	async function graced() {
+		const clientIds = new Set<string>()
+		const { db, store: s } = store(undefined, { clientIds, seconds: graceSeconds })
+		const client = await s.clientRegister(registration())
+		clientIds.add(client.clientId)
+		const code = await s.codeIssue({
+			clientId: client.clientId,
+			userId: 'user_a',
+			redirectUri: 'https://app.example/cb',
+			codeChallenge: await pkceChallenge(verifier),
+			scope: 'openid',
+			resource,
+		})
+		const consumed = (await s.codeConsume(code))!
+		const grantId = s.grantEnsure({ userId: 'user_a', clientId: client.clientId, scope: consumed.scope })
+		const tokens = await s.tokensIssue({ grantId, clientId: client.clientId, scope: consumed.scope })
+		return { db, s, client, grantId, tokens }
+	}
+
+	/** Moves every access token's stored end so the token was issued `ageMs` ago. */
+	function ageAccessTokens(db: DatabaseSync, ageMs: number) {
+		db.prepare(`UPDATE oauth_tokens SET expires_at = ? WHERE kind = 'access'`).run(
+			new Date(Date.now() - ageMs + hour + graceSeconds * 1000).toISOString(),
+		)
+	}
+
+	it('parses the env allowlist and clamps the grace', () => {
+		assert.deepEqual(accessTokenGraceFromEnv({}), { clientIds: new Set(), seconds: 0 })
+		assert.deepEqual(accessTokenGraceFromEnv({ KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS: ' a , ,b ' }), {
+			clientIds: new Set(['a', 'b']),
+			seconds: defaultAccessTokenGraceSeconds,
+		})
+		assert.equal(
+			accessTokenGraceFromEnv({ KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS: 'a', KODY_OAUTH_ACCESS_GRACE_SECONDS: '999999' })
+				.seconds,
+			maxAccessTokenGraceSeconds,
+		)
+		assert.equal(
+			accessTokenGraceFromEnv({ KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS: 'a', KODY_OAUTH_ACCESS_GRACE_SECONDS: '0' })
+				.clientIds.size,
+			0,
+			'zero grace turns the allowlist off',
+		)
+		assert.equal(
+			accessTokenGraceFromEnv({ KODY_OAUTH_ACCESS_GRACE_CLIENT_IDS: 'a', KODY_OAUTH_ACCESS_GRACE_SECONDS: '-5' })
+				.seconds,
+			defaultAccessTokenGraceSeconds,
+			'garbage falls back to the default',
+		)
+	})
+
+	it('stores TTL + grace but still advertises expires_in 3600', async () => {
+		const { db, tokens } = await graced()
+		assert.equal(tokens.expires_in, 3600)
+		const row = db.prepare(`SELECT created_at, expires_at FROM oauth_tokens WHERE kind = 'access'`).get() as {
+			created_at: string
+			expires_at: string
+		}
+		assert.equal(Date.parse(row.expires_at) - Date.parse(row.created_at), hour + graceSeconds * 1000)
+	})
+
+	it('keeps the previous access token valid after a refresh rotation', async () => {
+		const { s, client, tokens } = await graced()
+		const second = await s.tokensRefresh({ refreshToken: tokens.refresh_token, clientId: client.clientId })
+		assert.equal(second.expires_in, 3600)
+		assert.equal((await s.accessTokenResolve(tokens.access_token))?.userId, 'user_a', 'old token survives rotation')
+		assert.equal((await s.accessTokenResolve(second.access_token))?.userId, 'user_a')
+	})
+
+	it('resolves past 1 h but not past 1 h + grace, and purge drops it then', async () => {
+		const { db, s, client, tokens } = await graced()
+		ageAccessTokens(db, 2 * hour)
+		assert.equal((await s.accessTokenResolve(tokens.access_token))?.userId, 'user_a', 'alive past the advertised hour')
+		s.grantList('user_a') // purges
+		assert.equal(
+			(db.prepare(`SELECT count(*) AS n FROM oauth_tokens WHERE kind = 'access'`).get() as { n: number }).n,
+			1,
+		)
+
+		ageAccessTokens(db, hour + graceSeconds * 1000 + 1000)
+		assert.equal(await s.accessTokenResolve(tokens.access_token), null, 'dead past 1 h + grace')
+		s.grantList('user_a')
+		assert.equal(
+			(db.prepare(`SELECT count(*) AS n FROM oauth_tokens WHERE kind = 'access'`).get() as { n: number }).n,
+			0,
+		)
+		// The refresh token is untouched by access-token aging.
+		assert.ok(await s.tokensRefresh({ refreshToken: tokens.refresh_token, clientId: client.clientId }))
+	})
+
+	it('refresh-token reuse kills the old and new access tokens at once', async () => {
+		const { db, s, client, tokens } = await graced()
+		const second = await s.tokensRefresh({ refreshToken: tokens.refresh_token, clientId: client.clientId })
+		db.prepare('UPDATE oauth_tokens SET replaced_at = ? WHERE replaced_at IS NOT NULL').run(
+			new Date(Date.now() - refreshReplayGraceMs - 1000).toISOString(),
+		)
+		assert.equal(
+			await oauthCode(() => s.tokensRefresh({ refreshToken: tokens.refresh_token, clientId: client.clientId })),
+			'invalid_grant',
+		)
+		assert.equal(await s.accessTokenResolve(tokens.access_token), null)
+		assert.equal(await s.accessTokenResolve(second.access_token), null)
+		assert.equal((db.prepare('SELECT count(*) AS n FROM oauth_tokens').get() as { n: number }).n, 0)
+	})
+
+	it('grantRevoke and RFC 7009 revoke still end a graced access token immediately', async () => {
+		const { s, client, grantId, tokens } = await graced()
+		const second = await s.tokensRefresh({ refreshToken: tokens.refresh_token, clientId: client.clientId })
+		assert.equal(await s.tokenRevoke({ token: tokens.access_token, clientId: client.clientId }), true)
+		assert.equal(await s.accessTokenResolve(tokens.access_token), null)
+		assert.equal((await s.accessTokenResolve(second.access_token))?.userId, 'user_a', 'only that token')
+
+		s.grantRevoke('user_a', grantId)
+		assert.equal(await s.accessTokenResolve(second.access_token), null)
+	})
+
+	it('non-allowlisted clients get no grace: retired on rotation and dead at 1 h', async () => {
+		const clientIds = new Set<string>()
+		const { db, store: s } = store(undefined, { clientIds, seconds: graceSeconds })
+		clientIds.add('mcpc_someone_else')
+		const { client, tokens } = await authorized(s)
+		assert.equal(tokens.expires_in, 3600)
+		const row = db.prepare(`SELECT created_at, expires_at FROM oauth_tokens WHERE kind = 'access'`).get() as {
+			created_at: string
+			expires_at: string
+		}
+		assert.equal(Date.parse(row.expires_at) - Date.parse(row.created_at), hour)
+
+		const second = await s.tokensRefresh({ refreshToken: tokens.refresh_token, clientId: client.clientId })
+		assert.equal(await s.accessTokenResolve(tokens.access_token), null, 'retired on rotation')
+		db.prepare(`UPDATE oauth_tokens SET expires_at = ? WHERE kind = 'access'`).run(
+			new Date(Date.now() - 1000).toISOString(),
+		)
+		assert.equal(await s.accessTokenResolve(second.access_token), null, 'dead at 1 h')
 	})
 })
