@@ -47,7 +47,11 @@ function makeGateway(policy: unknown, packageName: string | null = null) {
 			return [{ host: own }, { host: other }]
 		},
 		async secretResolveValues(input: { names: Array<{ name: string }> }) {
-			return { values: Object.fromEntries(input.names.map((n) => [n.name, VALUES[n.name] ?? 'x'])), missing: [], locked: [] }
+			return {
+				values: Object.fromEntries(input.names.map((n) => [n.name, VALUES[n.name] ?? 'x'])),
+				missing: [],
+				locked: [],
+			}
 		},
 		async runRecordGatewayEvent(input: { event: Record<string, unknown> }) {
 			events.push(input.event)
@@ -56,7 +60,9 @@ function makeGateway(policy: unknown, packageName: string | null = null) {
 	const env = {
 		KODY_PUBLIC_URL: 'https://cell.example.test',
 		USER: { getByName: () => userCell },
-		...(policy === undefined ? {} : { KODY_SECRET_POLICY: typeof policy === 'string' ? policy : JSON.stringify(policy) }),
+		...(policy === undefined
+			? {}
+			: { KODY_SECRET_POLICY: typeof policy === 'string' ? policy : JSON.stringify(policy) }),
 	} as unknown as Env
 	const ctx = { props: { userId: 'fixture-user', packageName }, waitUntil() {} } as unknown as ExecutionContext
 	return { gateway: new FetchGateway(ctx, env), events }
@@ -64,7 +70,11 @@ function makeGateway(policy: unknown, packageName: string | null = null) {
 
 const request = (host: string, init: RequestInit = {}) =>
 	new Request(`https://${host}/x`, {
-		headers: { 'x-kody-run': 'run-fixture', 'x-api-key': place('fakeKey'), ...(init.headers as Record<string, string>) },
+		headers: {
+			'x-kody-run': 'run-fixture',
+			'x-api-key': place('fakeKey'),
+			...(init.headers as Record<string, string>),
+		},
 		...init,
 		...({} as object),
 	})
@@ -104,7 +114,9 @@ test('2. the same key to another approved host is refused and nothing is sent', 
 
 test('3. a redirect to another approved host does not carry the key', async (t) => {
 	const seen = stubNetwork(t, (url) =>
-		url.hostname === own ? new Response(null, { status: 302, headers: { location: `https://${other}/landed` } }) : new Response('landed'),
+		url.hostname === own
+			? new Response(null, { status: 302, headers: { location: `https://${other}/landed` } })
+			: new Response('landed'),
 	)
 	const { gateway, events } = makeGateway(policy())
 	const res = await gateway.fetch(request(own))
@@ -114,7 +126,10 @@ test('3. a redirect to another approved host does not carry the key', async (t) 
 	assert.equal(seen[1]?.url, `https://${other}/landed`)
 	assert.equal(seen[1]?.headers.get('x-api-key'), null)
 	assert.ok(events.some((e) => String(e.reason).startsWith('placeholder_headers_dropped:secret_policy_denied')))
-	assert.equal([...(seen[1]?.headers.values() ?? [])].some((v) => v.includes(VALUES.fakeKey!)), false)
+	assert.equal(
+		[...(seen[1]?.headers.values() ?? [])].some((v) => v.includes(VALUES.fakeKey!)),
+		false,
+	)
 })
 
 test('3b. a redirect that carries the key in its URL is denied, not sent', async (t) => {
@@ -136,7 +151,11 @@ test('4. report mode sends as before and logs what enforce would block', async (
 	const { gateway, events } = makeGateway(policy({ mode: 'report' }))
 	assert.equal((await gateway.fetch(request(other))).status, 200)
 	assert.equal(seen[0]?.headers.get('x-api-key'), VALUES.fakeKey)
-	assert.ok(events.some((e) => e.outcome === 'injected' && String(e.reason).startsWith('secret_policy_would_block:fakeKey:host')))
+	assert.ok(
+		events.some(
+			(e) => e.outcome === 'injected' && String(e.reason).startsWith('secret_policy_would_block:fakeKey:host'),
+		),
+	)
 	assert.match(warned.join('\n'), /"kody_secret_policy":"would_block"/)
 	assert.equal(warned.join('\n').includes(VALUES.fakeKey!), false)
 })
@@ -174,7 +193,10 @@ test('7. an unlisted secret follows "unlisted"; a broken policy fails closed', a
 	const only = { fakeKey: { hosts: [own] } }
 	const unlistedRequest = new Request(`https://${own}/x`, { headers: { 'x-api-key': place('otherKey') } })
 	assert.equal((await makeGateway(policy({ secrets: only })).gateway.fetch(unlistedRequest.clone())).status, 200)
-	assert.equal((await makeGateway(policy({ secrets: only, unlisted: 'deny' })).gateway.fetch(unlistedRequest.clone())).status, 403)
+	assert.equal(
+		(await makeGateway(policy({ secrets: only, unlisted: 'deny' })).gateway.fetch(unlistedRequest.clone())).status,
+		403,
+	)
 	const broken = await makeGateway('{"mode": "enforce"').gateway.fetch(request(own))
 	assert.equal(broken.status, 403)
 	assert.equal(((await broken.json()) as { error: string }).error, 'secret_policy_invalid')

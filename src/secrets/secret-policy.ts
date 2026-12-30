@@ -11,9 +11,22 @@ import { collectPlaceholders } from './placeholders.ts'
  * `mode: "report"` lets every request through and only records what enforce would have refused.
  */
 export type SecretPlace = 'header' | 'url' | 'body'
-export type SecretRule = { hosts: Array<string>; places?: Array<SecretPlace>; packages?: Array<string>; adHoc?: boolean }
-export type SecretPolicy = { mode: 'report' | 'enforce'; unlisted: 'allow' | 'deny'; secrets: Record<string, SecretRule> }
-export type PolicyViolation = { name: string; reason: 'host' | 'place' | 'package' | 'unlisted' | 'ad_hoc'; place?: SecretPlace }
+export type SecretRule = {
+	hosts: Array<string>
+	places?: Array<SecretPlace>
+	packages?: Array<string>
+	adHoc?: boolean
+}
+export type SecretPolicy = {
+	mode: 'report' | 'enforce'
+	unlisted: 'allow' | 'deny'
+	secrets: Record<string, SecretRule>
+}
+export type PolicyViolation = {
+	name: string
+	reason: 'host' | 'place' | 'package' | 'unlisted' | 'ad_hoc'
+	place?: SecretPlace
+}
 
 const allPlaces: ReadonlyArray<SecretPlace> = ['header', 'url', 'body']
 
@@ -28,9 +41,11 @@ export function parseSecretPolicy(raw: string | undefined | null): SecretPolicy 
 	} catch {
 		throw new SecretPolicyError('KODY_SECRET_POLICY is not valid JSON.')
 	}
-	if (typeof json !== 'object' || json === null || Array.isArray(json)) throw new SecretPolicyError('KODY_SECRET_POLICY must be an object.')
+	if (typeof json !== 'object' || json === null || Array.isArray(json))
+		throw new SecretPolicyError('KODY_SECRET_POLICY must be an object.')
 	const object = json as { mode?: unknown; unlisted?: unknown; secrets?: unknown }
-	if (object.mode !== 'report' && object.mode !== 'enforce') throw new SecretPolicyError('mode must be "report" or "enforce".')
+	if (object.mode !== 'report' && object.mode !== 'enforce')
+		throw new SecretPolicyError('mode must be "report" or "enforce".')
 	const unlisted = object.unlisted === undefined ? 'allow' : object.unlisted
 	if (unlisted !== 'allow' && unlisted !== 'deny') throw new SecretPolicyError('unlisted must be "allow" or "deny".')
 	if (typeof object.secrets !== 'object' || object.secrets === null || Array.isArray(object.secrets)) {
@@ -41,10 +56,12 @@ export function parseSecretPolicy(raw: string | undefined | null): SecretPolicy 
 		const rule = (value ?? {}) as Partial<SecretRule>
 		const strings = (list: unknown): list is Array<string> =>
 			Array.isArray(list) && list.every((x) => typeof x === 'string' && x.length > 0)
-		if (!strings(rule.hosts)) throw new SecretPolicyError(`${name}: hosts must be a list (empty means never injected into a request).`)
+		if (!strings(rule.hosts))
+			throw new SecretPolicyError(`${name}: hosts must be a list (empty means never injected into a request).`)
 		if (rule.places !== undefined && !(strings(rule.places) && rule.places.every((p) => allPlaces.includes(p))))
 			throw new SecretPolicyError(`${name}: places must be a subset of header, url, body.`)
-		if (rule.packages !== undefined && !strings(rule.packages)) throw new SecretPolicyError(`${name}: packages must be a list of names.`)
+		if (rule.packages !== undefined && !strings(rule.packages))
+			throw new SecretPolicyError(`${name}: packages must be a list of names.`)
 		secrets[name] = {
 			hosts: rule.hosts.map((h) => h.trim().toLowerCase()),
 			...(rule.places ? { places: rule.places } : {}),
@@ -87,7 +104,8 @@ export function secretPolicyViolations(
 			continue
 		}
 		if (!rule.hosts.some((h) => hostMatchesApproval(input.host, h))) out.push({ name, reason: 'host' })
-		if (rule.places) for (const place of where) if (!rule.places.includes(place)) out.push({ name, reason: 'place', place })
+		if (rule.places)
+			for (const place of where) if (!rule.places.includes(place)) out.push({ name, reason: 'place', place })
 		if (rule.packages) {
 			if (input.packageName === null) {
 				if (rule.adHoc !== true) out.push({ name, reason: 'ad_hoc' })

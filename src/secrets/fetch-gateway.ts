@@ -255,7 +255,9 @@ export class FetchGateway extends WorkerEntrypoint<Env, RuntimeProps> {
 				}
 				// Report-only: log what enforce would have refused, send as before.
 				policyReport = `secret_policy_would_block:${summary.join(',')}`
-				console.warn(JSON.stringify({ kody_secret_policy: 'would_block', host, packageName: packageName ?? null, violations }))
+				console.warn(
+					JSON.stringify({ kody_secret_policy: 'would_block', host, packageName: packageName ?? null, violations }),
+				)
 			}
 		}
 		// --- {{secret:name}} / {{secret-basic:...}}: admin-approved hosts only.
@@ -409,7 +411,12 @@ export class FetchGateway extends WorkerEntrypoint<Env, RuntimeProps> {
 					return { kind: 'sent', response }
 				}
 			}
-			await record({ outcome: 'injected', status: response.status, secrets, ...(policyReport ? { reason: policyReport } : {}) })
+			await record({
+				outcome: 'injected',
+				status: response.status,
+				secrets,
+				...(policyReport ? { reason: policyReport } : {}),
+			})
 			return { kind: 'sent', response }
 		} catch (error) {
 			if (error instanceof KodyError && error.code === 'private_host_refused') throw error
