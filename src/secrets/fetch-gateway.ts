@@ -20,6 +20,13 @@ import {
 } from './placeholders.ts'
 import { normalizeProviderHosts } from './provider-store.ts'
 import { replaceBodyPlaceholders } from './body-placeholders.ts'
+import {
+	parseSecretPolicy,
+	SecretPolicyError,
+	secretPlaces,
+	secretPolicyViolations,
+	type SecretPolicy,
+} from './secret-policy.ts'
 import { LANDING_REDIRECTED_HEADER, LANDING_URL_HEADER } from './gateway-landing.ts'
 
 const RUN_HEADER = 'x-kody-run'
@@ -213,7 +220,46 @@ export class FetchGateway extends WorkerEntrypoint<Env, RuntimeProps> {
 		const approvedHosts = (await userCell.secretHostList()).map((h) => h.host)
 		const hostApproved = isHostApproved(host, approvedHosts)
 		const replacements = new Map<string, string>()
+		let policyReport: string | null = null
 
+		// --- Operator policy (KODY_SECRET_POLICY): per-secret hosts, places and packages.
+		let policy: SecretPolicy | null
+		try {
+			policy = parseSecretPolicy((this.env as { KODY_SECRET_POLICY?: string }).KODY_SECRET_POLICY)
+		} catch (error) {
+			if (!(error instanceof SecretPolicyError)) throw error
+			return denied({
+				status: 403,
+				code: 'secret_policy_invalid',
+				message: `${error.message} Secrets are not injected until the operator fixes it.`,
+				details: { host },
+				secrets,
+			})
+		}
+		if (policy && (secretNames.size > 0 || providerRefs.length > 0)) {
+			const violations = secretPolicyViolations(policy, {
+				host,
+				packageName: packageName ?? null,
+				places: secretPlaces({ url: urlText, headers: headerTextOf(hop), body: bodyText }),
+			})
+			if (violations.length > 0) {
+				const summary = violations.map((v) => `${v.name}:${v.reason}${v.place ? `:${v.place}` : ''}`)
+				if (policy.mode === 'enforce') {
+					return denied({
+						status: 403,
+						code: 'secret_policy_denied',
+						message: `Secret policy refuses this use: ${summary.join(', ')} (host ${host}). Ask the operator if it should be allowed.`,
+						details: { host, violations },
+						secrets,
+					})
+				}
+				// Report-only: log what enforce would have refused, send as before.
+				policyReport = `secret_policy_would_block:${summary.join(',')}`
+				console.warn(
+					JSON.stringify({ kody_secret_policy: 'would_block', host, packageName: packageName ?? null, violations }),
+				)
+			}
+		}
 		// --- {{secret:name}} / {{secret-basic:...}}: admin-approved hosts only.
 		if (secretNames.size > 0) {
 			if (!hostApproved) {
@@ -365,7 +411,12 @@ export class FetchGateway extends WorkerEntrypoint<Env, RuntimeProps> {
 					return { kind: 'sent', response }
 				}
 			}
-			await record({ outcome: 'injected', status: response.status, secrets })
+			await record({
+				outcome: 'injected',
+				status: response.status,
+				secrets,
+				...(policyReport ? { reason: policyReport } : {}),
+			})
 			return { kind: 'sent', response }
 		} catch (error) {
 			if (error instanceof KodyError && error.code === 'private_host_refused') throw error
@@ -643,6 +694,12 @@ function inspectHop(hop: GatewayHop) {
 	}
 	const combined = `${urlText}\n${headerText}\n${bodyText ?? ''}`
 	return { urlText, bodyText, combined, hasPlaceholders: containsSecretPlaceholder(combined) }
+}
+
+function headerTextOf(hop: GatewayHop) {
+	let text = ''
+	for (const [name, value] of hop.headers) text += `${name}: ${value}\n`
+	return text
 }
 
 function withoutPlaceholderHeaders(hop: GatewayHop): GatewayHop {
