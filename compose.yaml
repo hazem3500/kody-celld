@@ -31,6 +31,7 @@ services:
       KODY_MASTER_KEY: ${KODY_MASTER_KEY:-}
       KODY_MASTER_KEY_PREVIOUS: ${KODY_MASTER_KEY_PREVIOUS:-}
       KODY_PRIVATE_HOSTS: ${KODY_PRIVATE_HOSTS:-}
+      KODY_SECRET_POLICY: ${KODY_SECRET_POLICY:-}
       KODY_APP_BASE_URL: ${KODY_APP_BASE_URL:-}
       KODY_APP_RESPONSE_MAX_BYTES: ${KODY_APP_RESPONSE_MAX_BYTES:-}
       # Limits and quota defaults (docs/operations.md); empty = built-in default.
